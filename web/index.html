@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trouvaille</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/icon.svg" alt=""><h1>Trouvaille</h1></div>
+  <form id="search" role="search">
+    <input id="q" type="search" placeholder="Filtrer la liste, ou Entrée pour chercher sur GitHub" aria-label="Rechercher" autocomplete="off" spellcheck="false">
+    <kbd aria-hidden="true">/</kbd>
+  </form>
+  <button id="refresh" class="btn">Actualiser</button>
+</header>
+<nav id="tabs" aria-label="Sections"></nav>
+<main>
+  <section id="left" aria-label="Classement">
+    <div id="tools">
+      <div id="aud" class="seg" role="group" aria-label="Pour quelle IA"></div>
+      <label>Trier par <select id="sort">
+        <option value="score">Utilité</option>
+        <option value="stars">Stars</option>
+        <option value="momentum">Progression</option>
+        <option value="pushed">Mise à jour récente</option>
+        <option value="created">Nouveauté</option>
+      </select></label>
+    </div>
+    <p id="status" role="status"></p>
+    <ol id="list"></ol>
+  </section>
+  <aside id="detail" aria-label="Fiche du projet" tabindex="-1"></aside>
+</main>
+<div id="toast" role="alert" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>
