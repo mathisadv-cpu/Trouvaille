@@ -2,9 +2,9 @@
 
 Classe les skills, plugins, serveurs MCP et optimisations GitHub utiles à Claude et à ton Qwen local, puis les installe ou t'explique comment faire.
 
-- **Installer** : télécharge `Trouvaille.exe` dans les Releases du dépôt (Windows 10 ou 11), puis ouvre-le
+- **Installer** : télécharge `Trouvaille-Setup.exe` dans les Releases du dépôt (Windows 10 ou 11), puis ouvre-le. `Trouvaille.exe` est la version sans installation
 - **Lancer depuis le code** : `py -m pip install -r requirements.txt`, puis `py app.py`
-- **Reconstruire l'exe** : `construire.bat`
+- **Reconstruire l'exe et l'installateur** : `construire.bat` (demande Python et Inno Setup 6)
 - **Tester** : `py -m unittest`
 
 ## La note sur 100
@@ -27,6 +27,6 @@ Seulement les skills : leurs fichiers sont copiés dans `.claude\skills` (Claude
 
 À l'ouverture, l'exe cherche une version plus récente dans les Releases du dépôt, vérifie son empreinte SHA-256 et l'installe à la fermeture. Ça se désactive dans Réglages.
 
-Pour publier une version : change `VERSION` dans `core.py`, lance `construire.bat`, puis crée une Release `vX.Y.Z` avec `Trouvaille.exe` en pièce jointe.
+Pour publier une version : change `VERSION` dans `core.py`, lance `construire.bat`, puis crée une Release `vX.Y.Z` avec `Trouvaille.exe` et `Trouvaille-Setup.exe` en pièces jointes. Garde ces noms : la mise à jour automatique cherche `Trouvaille.exe`.
 
 Les données sont dans `.trouvaille`, dans ton dossier utilisateur.

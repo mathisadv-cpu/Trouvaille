@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 APP_REPO = "mathisadv-cpu/Trouvaille"
 
 HOME = Path(os.environ.get("TROUVAILLE_HOME") or Path.home())
