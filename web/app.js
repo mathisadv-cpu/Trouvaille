@@ -277,6 +277,17 @@ async function drawSettings() {
   const token = el("input", { type: "password", placeholder: s.has_token ? "Compte connecté" : "github_pat_…", autocomplete: "off", "aria-label": "Jeton GitHub" });
   const sendToken = (btn, value, msg) => busy(btn, "Vérification…", async () => { await api("set_token", { token: value }); toast(msg); drawSettings(); });
   page(el("h2", {}, "Réglages"),
+    el("h3", {}, "Mises à jour"),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: s.auto_update, onchange: async (e) => {
+      const box = e.target;
+      try { await api("set_auto_update", { on: box.checked }); toast(box.checked ? "Mises à jour automatiques activées." : "Mises à jour automatiques désactivées."); if (box.checked) autoUpdate(); }
+      catch (err) { box.checked = !box.checked; toast(err.message, true); }
+    } }), "Installer les mises à jour automatiquement"),
+    el("p", { class: "muted" }, `Version ${s.version}. L'app vérifie à chaque ouverture et s'installe quand tu la fermes.`),
+    el("div", { class: "acts" }, el("button", { class: "btn", onclick: (e) => busy(e.currentTarget, "Vérification…", async () => {
+      const u = await api("update", { download: true });
+      if (!u.latest) toast("Tu as la dernière version."); else showUpdate(u);
+    }) }, "Vérifier maintenant")),
     el("h3", {}, s.has_token ? "Compte GitHub : connecté" : "Compte GitHub"),
     el("p", { class: "muted" }, "Repousse la limite de 10 à 30 recherches par minute, et de 60 à 5 000 fiches par heure."),
     s.has_token ? null : el("ol", { class: "steps" },
@@ -295,6 +306,24 @@ async function drawSettings() {
       const c = await api("catalogue"); st.repos = c.repos;
       toast("Réglages enregistrés."); drawTabs(); drawSettings();
     }) }, "Enregistrer"));
+}
+
+/* ---------- mises à jour ---------- */
+function showUpdate(u) {
+  const bar = $("update");
+  bar.hidden = false;
+  if (u.ready) bar.replaceChildren(`Trouvaille ${u.latest} est prête. Elle s'installera quand tu fermeras l'app.`,
+    el("button", { class: "btn small", onclick: (e) => busy(e.currentTarget, "Redémarrage…", () => api("restart")) }, "Redémarrer maintenant"));
+  else bar.replaceChildren(`Trouvaille ${u.latest} est disponible.`,
+    el("button", { class: "btn small", onclick: () => openUrl("https://github.com/mathisadv-cpu/Trouvaille/releases/latest") }, "Voir sur GitHub"));
+}
+
+async function autoUpdate() {
+  try {
+    if (!(await api("settings")).auto_update) return;
+    const u = await api("update", { download: true });
+    if (u.latest) showUpdate(u);
+  } catch { /* hors ligne : on réessaiera à la prochaine ouverture */ }
 }
 
 /* ---------- démarrage ---------- */
@@ -328,7 +357,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 (async () => {
-  emptyDetail(); draw();
+  emptyDetail(); draw(); autoUpdate();
   try { setCatalogue(await api("catalogue")); } catch (e) { return toast(e.message, true); }
   draw();
   // Première ouverture, ou classement de plus de 24 h : on relance la recherche.

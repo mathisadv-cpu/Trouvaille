@@ -23,4 +23,10 @@ Elle se base sur la description, les étiquettes et les chiffres du dépôt, pas
 
 Seulement les skills : leurs fichiers sont copiés dans `.claude\skills` (Claude) ou `.agents\skills` (Qwen, via OpenCode). Rien n'est exécuté et un skill existant n'est jamais écrasé. Pour le reste, l'app affiche un tuto avec les commandes à copier.
 
+## Mises à jour
+
+À l'ouverture, l'exe cherche une version plus récente dans les Releases du dépôt, vérifie son empreinte SHA-256 et l'installe à la fermeture. Ça se désactive dans Réglages.
+
+Pour publier une version : change `VERSION` dans `core.py`, lance `construire.bat`, puis crée une Release `vX.Y.Z` avec `Trouvaille.exe` en pièce jointe.
+
 Les données sont dans `.trouvaille`, dans ton dossier utilisateur.

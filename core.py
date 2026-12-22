@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -14,6 +15,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+VERSION = "1.1.0"
+APP_REPO = "mathisadv-cpu/Trouvaille"
 
 HOME = Path(os.environ.get("TROUVAILLE_HOME") or Path.home())
 DATA = HOME / ".trouvaille"
@@ -485,7 +489,8 @@ DEFAULT_AI = "http://127.0.0.1:47831/v1"
 def settings():
     s = load("settings.json", {})
     return {"ai_url": s.get("ai_url", DEFAULT_AI), "has_key": bool(s.get("ai_key")),
-            "has_token": bool(s.get("gh_token")), "gpu": gpu()}
+            "has_token": bool(s.get("gh_token")), "gpu": gpu(),
+            "version": VERSION, "auto_update": s.get("auto_update", True)}
 
 
 def set_settings(ai_url, ai_key, gpu_name):
@@ -524,6 +529,87 @@ def set_token(token):
                 save("settings.json", s)
                 raise
     return settings()
+
+
+# ---------------------------------------------------------------- mises à jour
+
+_update_lock = threading.Lock()
+
+
+def set_auto_update(on):
+    with _lock:
+        save("settings.json", {**load("settings.json", {}), "auto_update": bool(on)})
+    return settings()
+
+
+def version_tuple(text):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(map(int, m.groups())) if m else None
+
+
+def staged():
+    return DATA / "maj" / "Trouvaille.exe"
+
+
+def check_update(download):
+    """Cherche une version plus récente ; la télécharge et la vérifie si `download`."""
+    with _update_lock:
+        rel = json.loads(fetch(f"{API}/repos/{APP_REPO}/releases/latest"))
+        new = version_tuple(rel["tag_name"])
+        out = {"current": VERSION, "latest": None, "ready": False, "frozen": bool(getattr(sys, "frozen", False))}
+        if not new or new <= version_tuple(VERSION):
+            return out
+        out["latest"] = ".".join(map(str, new))
+        if not download or not out["frozen"]:
+            return out
+        asset = next((a for a in rel["assets"] if a["name"] == "Trouvaille.exe"), None)
+        digest = (asset or {}).get("digest") or ""
+        if not digest.startswith("sha256:") \
+                or not asset["browser_download_url"].startswith(f"https://github.com/{APP_REPO}/releases/download/"):
+            raise AppError("La nouvelle version ne peut pas être vérifiée. Télécharge-la depuis GitHub.")
+        sha, path = digest[7:], staged()
+        if not (path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha):
+            data = fetch(asset["browser_download_url"], 150_000_000)
+            if hashlib.sha256(data).hexdigest() != sha:
+                raise AppError("Le téléchargement de la mise à jour est abîmé. Réessaie.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        save("maj.json", {"version": out["latest"], "sha256": sha})
+        return {**out, "ready": True}
+
+
+def apply_update(exe):
+    """Remplace l'exe par la version téléchargée. À appeler fenêtre fermée. Renvoie True si c'est fait."""
+    info, new = load("maj.json", None), staged()
+    if not info or not new.is_file():
+        return False
+    exe = Path(exe)
+    old, tmp = exe.with_suffix(".old"), exe.with_suffix(".tmp")
+    try:
+        data = new.read_bytes()
+        newer = (version_tuple(info["version"]) or (0,)) > version_tuple(VERSION)
+        if newer and hashlib.sha256(data).hexdigest() == info["sha256"]:
+            tmp.write_bytes(data)
+            os.replace(exe, old)  # Windows laisse renommer un exe ouvert, pas l'écraser
+            try:
+                os.replace(tmp, exe)
+            except OSError:
+                os.replace(old, exe)
+                raise
+        else:
+            newer = False
+        new.unlink()
+        (DATA / "maj.json").unlink()
+        return newer
+    except OSError:
+        return False
+
+
+def clean_update(exe):
+    try:
+        Path(exe).with_suffix(".old").unlink(missing_ok=True)
+    except OSError:
+        pass  # encore ouvert : ce sera pour le prochain lancement
 
 
 def ai(path, body=None):

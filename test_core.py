@@ -101,6 +101,52 @@ class Install(unittest.TestCase):
         self.assertFalse((core.TARGETS["claude"] / "t").exists())
 
 
+class Update(unittest.TestCase):
+    def release(self, tag, data, sha=None, url=None):
+        rel = {"tag_name": tag, "assets": [{"name": "Trouvaille.exe", "digest": "sha256:" + (sha or hashlib.sha256(data).hexdigest()),
+               "browser_download_url": url or f"https://github.com/{core.APP_REPO}/releases/download/{tag}/Trouvaille.exe"}]}
+        for p in (mock.patch.object(core, "fetch", lambda u, *a, **k: json.dumps(rel).encode() if u.startswith(core.API) else data),
+                  mock.patch.object(core.sys, "frozen", True, create=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def exe(self):
+        exe = Path(tempfile.mkdtemp()) / "Trouvaille.exe"
+        exe.write_bytes(b"old")
+        return exe
+
+    def test_update(self):
+        exe = self.exe()
+        self.release("v99.0.0", b"new")
+        self.assertFalse(core.check_update(False)["ready"])
+        self.assertTrue(core.check_update(True)["ready"])
+        self.assertTrue(core.apply_update(exe))
+        self.assertEqual(exe.read_bytes(), b"new")
+        core.clean_update(exe)
+        self.assertEqual([p.name for p in exe.parent.iterdir()], ["Trouvaille.exe"])
+        self.assertFalse(core.apply_update(exe))
+
+    def test_ignores_same_or_older(self):
+        for tag in ("v" + core.VERSION, "v0.1.0", "nightly"):
+            self.release(tag, b"x")
+            self.assertIsNone(core.check_update(True)["latest"])
+
+    def test_rejects_bad_download(self):
+        for kw in ({"sha": "0" * 64}, {"url": "https://example.com/Trouvaille.exe"}):
+            self.release("v99.0.0", b"evil", **kw)
+            with self.assertRaises(core.AppError):
+                core.check_update(True)
+        self.assertFalse(core.staged().exists())
+
+    def test_rejects_tampered_file(self):
+        exe = self.exe()
+        self.release("v99.0.0", b"new")
+        core.check_update(True)
+        core.staged().write_bytes(b"evil")
+        self.assertFalse(core.apply_update(exe))
+        self.assertEqual(exe.read_bytes(), b"old")
+
+
 class Misc(unittest.TestCase):
     def test_readme(self):
         md = "# T\n## Install\n```bash\nbrew install x\n```\n```bash\nnpm i -g x\n```\n## API\n```js\nfoo()\n```"

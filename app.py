@@ -1,6 +1,8 @@
 """Trouvaille : fenêtre de l'application et petit serveur local qui la nourrit."""
 import json
+import os
 import secrets
+import subprocess
 import sys
 import threading
 import traceback
@@ -25,6 +27,18 @@ def open_link(url):
     return {}
 
 
+window = None
+restart = False
+
+
+def restart_app():
+    global restart
+    if window:
+        restart = True
+        threading.Timer(0.3, window.destroy).start()
+    return {}
+
+
 ROUTES = {
     "catalogue": lambda b: core.catalogue(),
     "refresh": lambda b: core.refresh(),
@@ -37,6 +51,9 @@ ROUTES = {
     "settings": lambda b: core.settings(),
     "set_settings": lambda b: core.set_settings(b["ai_url"], b["ai_key"], b["gpu"]),
     "set_token": lambda b: core.set_token(b["token"]),
+    "set_auto_update": lambda b: core.set_auto_update(b["on"]),
+    "update": lambda b: core.check_update(b["download"]),
+    "restart": lambda b: restart_app(),
     "open": lambda b: open_link(b["url"]),
 }
 
@@ -85,6 +102,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global window
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     url = f"http://127.0.0.1:{server.server_port}/#{TOKEN}"
@@ -93,8 +111,16 @@ def main():
         return server.serve_forever()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     import webview
-    webview.create_window("Trouvaille", url, width=1320, height=860, min_size=(760, 560), background_color="#0d1117")
+    frozen = getattr(sys, "frozen", False)
+    if frozen:
+        core.clean_update(sys.executable)
+    window = webview.create_window("Trouvaille", url, width=1320, height=860, min_size=(760, 560), background_color="#0d1117")
     webview.start()
+    # Fenêtre fermée : plus rien n'est lu dans l'exe, on peut le remplacer.
+    if frozen:
+        core.apply_update(sys.executable)
+        if restart:
+            subprocess.Popen([sys.executable], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
 
 
 if __name__ == "__main__":
