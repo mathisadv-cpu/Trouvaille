@@ -17,6 +17,8 @@ Classe les skills, plugins, serveurs MCP et optimisations GitHub utiles à Claud
 | Bien entretenu | 13 |
 | Progression (stars par jour) | 12 |
 
+Dans les menus NVIDIA et AMD, le premier critère devient « adapté aux cartes de cette marque ». Les recherches sont dans `GPU_QUERIES`.
+
 Elle se base sur la description, les étiquettes et les chiffres du dépôt, pas sur un essai du projet. Les poids sont dans `WEIGHTS` (`core.py`), les recherches dans `QUERIES`.
 
 ## Ce qui est installé tout seul

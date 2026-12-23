@@ -52,6 +52,29 @@ class Ranking(unittest.TestCase):
                 self.assertTrue(0 <= core.rate(repo(stars=stars, pushed=pushed), "amd", NOW)["score"] <= 100)
 
 
+class Gpu(unittest.TestCase):
+    def brands(self, r):
+        return {b for b, v in core.rate(r, "amd", NOW)["gpu"].items() if v}
+
+    def test_brands(self):
+        for r, want in [(repo("a", "LLM engine", ["cuda"]), {"nvidia"}), (repo("a", "LLM on ROCm"), {"amd"}),
+                        (repo("a", "Vulkan LLM engine"), {"nvidia", "amd"}), (repo("a", "LLM gateway for NVIDIA NIM"), set()),
+                        (repo("a", "Claude skills"), set()), ({**repo(), "id": "vosen/ZLUDA", "desc": "CUDA on non-NVIDIA GPUs"}, {"amd"}),
+                        ({**repo(), "id": "ggml-org/llama.cpp"}, {"nvidia", "amd"})]:
+            self.assertEqual(self.brands(r), want, r["desc"])
+
+    def test_score_ignores_my_card(self):
+        r = repo("a", "Fast LLM engine for CUDA")
+        self.assertEqual(core.rate(r, "amd", NOW)["gpu"], core.rate(r, "nvidia", NOW)["gpu"])
+
+    def test_catalogue_merge(self):
+        core.save("catalogue.json", {"updated": 1, "warning": None, "repos": [repo("one", "Claude skill")]})
+        core.save("gpu.json", {"updated": 2, "warning": None, "repos": [
+            repo("one"), repo("tuner", "Radeon tuner"), repo("eng", "llama.cpp for CUDA"), repo("off", "LLM and NVIDIA NIM")]})
+        out = {r["name"]: r.get("gpu_only") for r in core.catalogue()["repos"]}
+        self.assertEqual(out, {"one": None, "tuner": True, "eng": False})
+
+
 class Install(unittest.TestCase):
     def use(self, files):
         core._trees.clear()
@@ -152,6 +175,10 @@ class Misc(unittest.TestCase):
         md = "# T\n## Install\n```bash\nbrew install x\n```\n```bash\nnpm i -g x\n```\n## API\n```js\nfoo()\n```"
         out = core.readme_commands(md)
         self.assertEqual([(c["code"], c["unix"]) for c in out], [("npm i -g x", False), ("brew install x", True)])
+
+    def test_readme_mixed_systems(self):
+        out = core.readme_commands("## Install\n```\ncurl x.sh | sh\nirm x.ps1 | iex\n```")
+        self.assertFalse(out[0]["unix"])
 
     def test_ai_stays_local(self):
         for url in ("http://example.com/v1", "https://127.0.0.1", "http://127.0.0.1@example.com/"):

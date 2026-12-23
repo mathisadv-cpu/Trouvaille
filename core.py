@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 APP_REPO = "mathisadv-cpu/Trouvaille"
 
 HOME = Path(os.environ.get("TROUVAILLE_HOME") or Path.home())
@@ -40,6 +40,30 @@ QUERIES = [
     "topic:llama-cpp",
     "topic:local-llm",
     "qwen4 in:name,description,topics",
+]
+
+# Projets connus pour marcher sur ces cartes même si leur description ne le dit pas
+# (ou, pour ZLUDA, alors qu'elle prête à confusion).
+KNOWN_GPU = {
+    "ggml-org/llama.cpp": {"nvidia", "amd"},
+    "ollama/ollama": {"nvidia", "amd"},
+    "vllm-project/vllm": {"nvidia", "amd"},
+    "sgl-project/sglang": {"nvidia", "amd"},
+    "Comfy-Org/ComfyUI": {"nvidia", "amd"},
+    "unslothai/unsloth": {"nvidia", "amd"},
+    "mudler/LocalAI": {"nvidia", "amd"},
+    "vosen/ZLUDA": {"amd"},
+}
+
+# Recherches des menus NVIDIA et AMD, faites à part pour ne pas retarder le classement principal.
+GPU_QUERIES = [
+    "topic:cuda",
+    "nvidia llm in:name,description,topics",
+    "topic:rocm",
+    "amd gpu in:name,description,topics",
+    "vulkan llm in:name,description,topics",
+    "radeon in:name,description,topics",
+    " ".join("repo:" + r for r in KNOWN_GPU),
 ]
 
 MAX_FILES, MAX_BYTES = 300, 20_000_000
@@ -167,6 +191,51 @@ EASE = {"skill": 1.0, "plugin": 0.85, "mcp": 0.65, "tool": 0.45, "local": 0.35}
 WEIGHTS = {"fit": 40, "stars": 20, "momentum": 12, "upkeep": 13, "ease": 15}
 
 
+def total(axes):
+    return round(sum(WEIGHTS[k] * v for k, v in axes.items()))
+
+
+BRANDS = {"nvidia": ("NVIDIA", r"\bcuda\b|nvidia|geforce|\brtx\b|tensorrt"),
+          "amd": ("AMD", r"\bamd\b|radeon|\brocm\b|\bryzen\b|strix halo")}
+# Citer une marque ne suffit pas : « NVIDIA NIM » est un service en ligne, pas une carte.
+HARDWARE = r"\bgpus?\b|\bcuda\b|\brocm\b|vulkan|\bvram\b|radeon|geforce|\brtx\b|tensorrt|strix halo"
+AI = LOCAL + r"|\bllms?\b|inference|diffusion|\bcomfyui\b|text-to-speech|\btts\b|voice|deep[- ]learning"
+
+
+def rate_gpu(r, text, axes, mac):
+    """Note le projet pour chaque marque de carte ; None s'il ne la concerne pas."""
+    out = {}
+    known = KNOWN_GPU.get(r["id"])
+    for brand, (label, pattern) in BRANDS.items():
+        named, vulkan = has(pattern, text), has(r"vulkan", text)
+        if known is not None:
+            ok = brand in known
+        else:
+            ok = (named or vulkan) and has(HARDWARE, text) and not mac
+        if not ok:
+            out[brand] = None
+            continue
+        fit, good = 0.25, []
+        if named or known:
+            fit += 0.25
+            good.append(f"Fonctionne avec les cartes {label}" if known else f"Cite les cartes {label}")
+        else:
+            fit += 0.15
+            good.append(f"Passe par Vulkan, que les cartes {label} gèrent")
+        if has(AI, text):
+            fit += 0.3
+            good.append("Sert à faire tourner de l'IA")
+        if has(r"qwen-?\s?4", text):
+            fit += 0.1
+            good.append("Mentionne Qwen4, ton modèle local")
+        if has(r"\bwindows\b|cross-platform", text):
+            fit += 0.1
+            good.append("Annonce Windows")
+        mine = {**axes, "fit": clamp(fit)}
+        out[brand] = {"axes": mine, "score": total(mine), "good": good}
+    return out
+
+
 def rate(r, gpu="amd", now=None):
     """Ajoute type, public visé, note sur 100 et raisons à un dépôt."""
     now = now or datetime.now(timezone.utc)
@@ -203,8 +272,9 @@ def rate(r, gpu="amd", now=None):
     if gpu == "amd" and has(r"\bamd\b|radeon|vulkan|\brocm\b", text):
         fit += 0.15
         good.append("Parle de cartes AMD ou de Vulkan")
-    if has(r"\bmacos\b|\bmlx\b|apple silicon|\bon the mac\b|\bmetal\b|\bios\b|\bswift\b", text + " " + r["lang"]) \
-            and not has(r"windows|linux|android|cross-platform|\bgguf\b|\bamd\b|nvidia|\bcuda\b|vulkan", text):
+    mac = (has(r"\bmacos\b|\bmlx\b|apple silicon|\bon the mac\b|\bmetal\b|\bios\b|\bswift\b", text + " " + r["lang"])
+           and not has(r"windows|linux|android|cross-platform|\bgguf\b|\bamd\b|nvidia|\bcuda\b|vulkan", text))
+    if mac:
         fit -= 0.6
         bad.append("Semble réservé aux Mac")
 
@@ -222,7 +292,7 @@ def rate(r, gpu="amd", now=None):
     if not r["license"] or r["license"] == "NOASSERTION":
         bad.append("Licence absente ou non standard")
     return {**r, "kind": kind, "claude": claude, "qwen": qwen, "axes": axes, "good": good, "bad": bad,
-            "score": round(sum(WEIGHTS[k] * v for k, v in axes.items()))}
+            "score": total(axes), "gpu": rate_gpu(r, text, axes, mac)}
 
 
 def detect_gpu():
@@ -249,10 +319,21 @@ def gpu():
 def catalogue():
     c = load("catalogue.json", {"updated": None, "repos": [], "warning": None})
     g = gpu()
-    return {**c, "repos": [rate(r, g) for r in c["repos"]]}
+    extra = load("gpu.json", {"updated": None, "repos": [], "warning": None})
+    repos = [rate(r, g) for r in c["repos"]]
+    known = {r["id"] for r in repos}
+    for r in extra["repos"]:
+        if r["id"] not in known:
+            r = rate(r, g)
+            # Les utilitaires de carte graphique n'ont rien à faire dans le classement des IA.
+            r["gpu_only"] = r["kind"] != "local" and not r["claude"] and not r["qwen"]
+            if r["gpu"]["nvidia"] or r["gpu"]["amd"]:
+                repos.append(r)
+    return {**c, "repos": repos, "my_gpu": g, "gpu_updated": extra["updated"], "gpu_warning": extra["warning"]}
 
 
-def refresh():
+def refresh(part="main"):
+    queries, name = (GPU_QUERIES, "gpu.json") if part == "gpu" else (QUERIES, "catalogue.json")
     since = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
     errors = []
 
@@ -264,16 +345,16 @@ def refresh():
             return []
 
     with ThreadPoolExecutor(3) as pool:
-        results = list(pool.map(one, QUERIES))
+        results = list(pool.map(one, queries))
     found = {r["full_name"]: slim(r) for items in results for r in items}
     if not found:
         raise AppError(errors[0] if errors else "GitHub n'a renvoyé aucun dépôt.")
     warning = None
     if errors:
         # Recherche partielle : on garde les dépôts déjà connus.
-        found = {**{r["id"]: r for r in load("catalogue.json", {"repos": []})["repos"]}, **found}
-        warning = f"{len(errors)} recherches sur {len(QUERIES)} ont échoué. {errors[0]}"
-    save("catalogue.json", {"updated": int(time.time()), "repos": list(found.values()), "warning": warning})
+        found = {**{r["id"]: r for r in load(name, {"repos": []})["repos"]}, **found}
+        warning = f"{len(errors)} recherches sur {len(queries)} ont échoué. {errors[0]}"
+    save(name, {"updated": int(time.time()), "repos": list(found.values()), "warning": warning})
     return catalogue()
 
 
@@ -358,6 +439,8 @@ def readme_commands(md):
             block.append(line)
 
     def unix_only(c):
+        if has(r"\b(irm|iwr|winget|scoop|powershell)\b|\.ps1\b", c["code"]):
+            return False
         return has(r"(?m)" + r"\bbrew\b|\bapt(-get)?\b|\|\s*(sudo )?(ba|z)?sh\b|^\s*(ba)?sh |~/\.|\bsudo\b|\bcp -r", c["code"])
     out.sort(key=unix_only)
     return [{**c, "unix": bool(unix_only(c))} for c in out[:6]]

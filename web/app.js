@@ -48,7 +48,8 @@ const TABS = [["all", "Tout"], ["skill", "Skills"], ["plugin", "Plugins"], ["mcp
 const AXES = { fit: ["Adapté à ton PC et tes IA", 40], stars: ["Popularité", 20], ease: ["Facile à installer", 15], upkeep: ["Bien entretenu", 13], momentum: ["Progression", 12] };
 const TARGET = { claude: "Claude", qwen: "Qwen" };
 
-const st = { repos: [], web: null, updated: null, warning: null, tab: "all", aud: "all", sort: "score", sel: null, shown: 60, loading: false };
+const st = { repos: [], web: null, updated: null, warning: null, tab: "all", aud: "all", sort: "score", sel: null, shown: 60, loading: false, gpuLoading: false };
+const BRAND = { nvidia: "NVIDIA", amd: "AMD" };
 
 const nf = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
 function ago(iso) {
@@ -62,10 +63,20 @@ const avatar = (r) => el("img", { class: "avatar", src: r.avatar + (r.avatar.inc
 const openUrl = (url) => api("open", { url }).catch((e) => toast(e.message, true));
 
 function pool() { return st.web ? st.web.repos : st.repos; }
+// Dans les menus NVIDIA et AMD, la note et les raisons sont celles de la marque choisie.
+function view(r) {
+  const g = BRAND[st.aud] && r.gpu[st.aud];
+  return g ? { ...r, ...g, brand: BRAND[st.aud] } : r;
+}
+function forAud(r) {
+  if (BRAND[st.aud]) return Boolean(r.gpu[st.aud]);
+  return !r.gpu_only && (st.aud === "all" || r[st.aud]);
+}
+const axisLabel = (k, r) => (k === "fit" && r.brand ? `Adapté aux cartes ${r.brand}` : AXES[k][0]);
 function filtered(tab = st.tab) {
   const words = st.web ? [] : $("q").value.toLowerCase().split(/\s+/).filter(Boolean);
-  return pool().filter((r) => (tab === "all" || r.kind === tab) && (st.aud === "all" || r[st.aud])
-    && words.every((w) => `${r.id} ${r.desc} ${r.topics.join(" ")}`.toLowerCase().includes(w)));
+  return pool().filter((r) => (tab === "all" || r.kind === tab) && forAud(r)
+    && words.every((w) => `${r.id} ${r.desc} ${r.topics.join(" ")}`.toLowerCase().includes(w))).map(view);
 }
 const SORT = {
   score: (a, b) => b.score - a.score || b.stars - a.stars,
@@ -83,15 +94,15 @@ function drawTabs() {
 }
 
 function row(r, i) {
-  const cells = el("span", { class: "cells", role: "img", "aria-label": Object.entries(AXES).map(([k, [l]]) => `${l} ${Math.round(r.axes[k] * 100)} %`).join(", ") },
-    Object.entries(AXES).map(([k, [l]]) => el("span", { class: `cell l${level(r.axes[k])}`, title: `${l} : ${Math.round(r.axes[k] * 100)} %` })));
+  const cells = el("span", { class: "cells", role: "img", "aria-label": Object.keys(AXES).map((k) => `${axisLabel(k, r)} ${Math.round(r.axes[k] * 100)} %`).join(", ") },
+    Object.keys(AXES).map((k) => el("span", { class: `cell l${level(r.axes[k])}`, title: `${axisLabel(k, r)} : ${Math.round(r.axes[k] * 100)} %` })));
   return el("li", {}, el("button", { class: "row" + (i < 3 ? " top" : ""), "data-id": r.id, "aria-current": st.sel === r.id ? "true" : null, onclick: () => select(r) },
     el("span", { class: "rank" }, String(i + 1)), avatar(r),
     el("span", {}, el("span", { class: "name" }, el("i", {}, r.owner + " / "), el("b", {}, r.name)),
       el("span", { class: "desc" }, r.desc || "Pas de description."),
       el("span", { class: "meta" }, el("span", {}, KINDS[r.kind]), el("span", {}, `★ ${nf.format(r.stars)}`),
         el("span", {}, `Mis à jour ${ago(r.pushed)}`),
-        r.bad.some((b) => b.startsWith("Semble")) ? el("span", { class: "warn" }, "Compatibilité douteuse") : null)),
+        !r.brand && r.bad.some((b) => b.startsWith("Semble")) ? el("span", { class: "warn" }, "Compatibilité douteuse") : null)),
     el("span", { class: "side" }, el("span", { class: "score", title: "Note d'utilité sur 100" }, String(r.score)), el("br"), cells)));
 }
 
@@ -100,18 +111,21 @@ function draw() {
   const page = st.tab === "installed" || st.tab === "settings";
   document.querySelector("main").classList.toggle("solo", page);
   if (page) return;
-  $("aud").replaceChildren(...[["all", "Toutes les IA"], ["claude", "Claude"], ["qwen", "Qwen"]].map(([id, l]) =>
+  $("aud").replaceChildren(...[["all", "Toutes les IA"], ["claude", "Claude"], ["qwen", "Qwen"], ["nvidia", "NVIDIA"], ["amd", "AMD"]].map(([id, l]) =>
     el("button", { type: "button", "aria-pressed": String(st.aud === id), onclick: () => { st.aud = id; st.shown = 60; draw(); } }, l)));
   const items = filtered().sort(SORT[st.sort]);
   $("list").className = "";
   $("list").replaceChildren(...items.slice(0, st.shown).map(row));
   if (items.length > st.shown) $("list").append(el("li", { class: "acts" }, el("button", { class: "btn", onclick: () => { st.shown += 60; draw(); } }, `Afficher la suite (${items.length - st.shown})`)));
   const s = $("status");
-  if (st.loading) s.textContent = "Recherche sur GitHub en cours… GitHub peut faire patienter une minute.";
+  const brand = BRAND[st.aud];
+  if (brand && st.gpuLoading && !st.web) s.textContent = `Recherche des projets pour cartes graphiques… ${items.length} pour ${brand} jusqu'ici.`;
+  else if (st.loading) s.textContent = "Recherche sur GitHub en cours… GitHub peut faire patienter une minute.";
   else if (st.web) s.replaceChildren(`${items.length} résultat${items.length > 1 ? "s" : ""} GitHub pour « ${st.web.text} ». `, el("button", { class: "linkb", onclick: clearWeb }, "Revenir au classement"));
   else if (!st.repos.length) s.textContent = "Le classement est vide. Clique sur Actualiser pour interroger GitHub.";
   else if (!items.length) s.textContent = "Rien dans la liste avec ces filtres. Appuie sur Entrée pour chercher sur tout GitHub.";
-  else s.textContent = `${items.length} projet${items.length > 1 ? "s" : ""}, actualisé ${new Date(st.updated * 1000).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}.` + (st.warning ? ` ${st.warning}` : "");
+  else s.textContent = `${items.length} projet${items.length > 1 ? "s" : ""}, actualisé ${new Date((brand ? st.gpuUpdated : st.updated) * 1000).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}.` + (brand ? ` Notés pour une carte ${brand}${st.myGpu === st.aud ? ", comme la tienne" : ""}.` : "")
+    + ((brand ? st.gpuWarning : st.warning) ? ` ${brand ? st.gpuWarning : st.warning}` : "");
 }
 
 function clearWeb() { st.web = null; $("q").value = ""; draw(); }
@@ -159,9 +173,9 @@ async function select(r) {
     el("div", { class: "acts" }, el("button", { class: "btn", onclick: () => openUrl("https://github.com/" + r.id) }, "Voir sur GitHub"), askBtn),
     explain, box,
     el("h3", {}, `Pourquoi ${r.score} sur 100`),
-    el("div", { class: "axes" }, Object.entries(AXES).map(([k, [l, w]]) => {
+    el("div", { class: "axes" }, Object.entries(AXES).map(([k, [, w]]) => {
       const lv = level(r.axes[k]);
-      return [el("span", { class: "cells" }, [1, 2, 3, 4].map((n) => el("span", { class: "cell" + (n <= lv ? ` l${n}` : "") }))), el("span", {}, l), el("span", { class: "pts" }, `${Math.round(r.axes[k] * w)}/${w}`)];
+      return [el("span", { class: "cells" }, [1, 2, 3, 4].map((n) => el("span", { class: "cell" + (n <= lv ? ` l${n}` : "") }))), el("span", {}, axisLabel(k, r)), el("span", { class: "pts" }, `${Math.round(r.axes[k] * w)}/${w}`)];
     })),
     el("ul", { class: "why" }, r.good.map((t) => el("li", {}, t)), r.bad.map((t) => el("li", { class: "bad" }, t))));
   d.classList.add("open"); d.scrollTop = 0;
@@ -170,7 +184,7 @@ async function select(r) {
     const info = await api("details", { repo: r.id });
     if (st.sel !== r.id) return;
     if (info.explain) { explain.textContent = info.explain; explain.hidden = false; }
-    box.replaceChildren(...installPart(r, info));
+    box.replaceChildren(...installPart(r, info).filter(Boolean));
   } catch (e) {
     if (st.sel === r.id) box.replaceChildren(el("h3", {}, "Installer"), el("p", {}, e.message), el("div", { class: "acts" }, el("button", { class: "btn", onclick: () => select(r) }, "Réessayer")));
   }
@@ -183,7 +197,10 @@ function closeDetail() {
 
 function installPart(r, info) {
   const out = [];
-  if (info.skills.length) out.push(...skillPicker(r, info.skills));
+  // Pour un moteur ou un outil, les skills du dépôt sont un bonus : ils n'installent pas le projet lui-même.
+  const main = r.kind === "skill" || r.kind === "plugin";
+  const skills = info.skills.length ? skillPicker(r, info.skills, main) : [];
+  if (main) out.push(...skills);
   const steps = [];
   const step = (text, ...kids) => steps.push(el("li", {}, el("div", {}, text), kids));
   if (info.plugin) {
@@ -195,18 +212,19 @@ function installPart(r, info) {
     step(info.plugin ? "Ou suis la méthode de l'auteur. Choisis celle qui correspond à ton cas :" : "Ouvre PowerShell et choisis la méthode de l'auteur qui correspond à ton cas :",
       info.commands.map((c) => [el("p", { class: "muted" }, c.title + (c.unix ? " (Mac ou Linux)" : "")), command(c.code)]));
     step("Lis chaque commande avant de la lancer : elle vient du README du projet, je ne l'ai pas vérifiée.");
-  } else if (!info.plugin && !info.skills.length) {
+  } else if (!info.plugin && !(main && info.skills.length)) {
     step("Ce projet ne donne pas de commande claire. Commence par lire sa page :", el("div", { class: "acts" }, el("button", { class: "btn", onclick: () => openUrl("https://github.com/" + r.id + "#readme") }, "Lire le README")));
     step("Pour récupérer son code, lance dans PowerShell :", command(`git clone https://github.com/${r.id}.git`));
   }
-  if (steps.length) out.push(el("h3", {}, info.skills.length ? "Autre méthode, à la main" : "Installer, pas à pas"), el("ol", { class: "steps" }, steps));
+  if (steps.length) out.push(el("h3", {}, main && info.skills.length ? "Autre méthode, à la main" : "Installer, pas à pas"), el("ol", { class: "steps" }, steps));
+  if (!main) out.push(...skills);
   if (info.truncated) out.push(el("p", { class: "muted" }, "Dépôt très gros : certains skills peuvent manquer dans la liste."));
   return out;
 }
 
-function skillPicker(r, skills) {
+function skillPicker(r, skills, main) {
   let target = st.aud === "qwen" ? "qwen" : "claude";
-  const chosen = new Set(skills.length === 1 && skills[0].ok ? [skills[0].name] : []);
+  const chosen = new Set(main && skills.length === 1 && skills[0].ok ? [skills[0].name] : []);
   const seg = el("div", { class: "seg", role: "group", "aria-label": "Installer pour" });
   const list = el("ul", { class: "skills" });
   const go = el("button", { class: "btn go" });
@@ -241,7 +259,7 @@ function skillPicker(r, skills) {
     } else label();
   };
   paint();
-  return [el("h3", {}, skills.length > 1 ? `Installation auto : ${skills.length} skills` : "Installation auto"), seg, note, list,
+  return [el("h3", {}, !main ? "En plus : skills fournis avec le projet" : skills.length > 1 ? `Installation auto : ${skills.length} skills` : "Installation auto"), main ? null : el("p", { class: "muted" }, `Ils aident ton IA à travailler avec ${r.name}. Ils n'installent pas ${r.name}.`), seg, note, list,
     el("p", { class: "muted" }, "Un skill donne des consignes à ton IA et peut lui faire lancer des scripts. Lis-le si tu ne connais pas l'auteur, et n'en prends que quelques-uns."), go];
 }
 
@@ -327,7 +345,19 @@ async function autoUpdate() {
 }
 
 /* ---------- démarrage ---------- */
-function setCatalogue(c) { st.repos = c.repos; st.updated = c.updated; st.warning = c.warning; }
+function setCatalogue(c) { st.repos = c.repos; st.updated = c.updated; st.warning = c.warning; st.myGpu = c.my_gpu; st.gpuUpdated = c.gpu_updated; st.gpuWarning = c.gpu_warning; }
+const onPage = () => st.tab === "installed" || st.tab === "settings";
+const stale = (t, warning) => !t || warning || Date.now() / 1000 - t > 86400;
+
+async function refreshGpu() {
+  if (st.gpuLoading) return;
+  st.gpuLoading = true;
+  if (!onPage()) draw();
+  try { setCatalogue(await api("refresh", { part: "gpu" })); }
+  catch (e) { st.gpuWarning = e.message; }
+  st.gpuLoading = false;
+  if (onPage()) drawTabs(); else draw();
+}
 
 async function refresh() {
   st.web = null; st.loading = true;
@@ -335,7 +365,8 @@ async function refresh() {
   draw();
   await busy($("refresh"), "Recherche…", async () => setCatalogue(await api("refresh")));
   st.loading = false;
-  if (st.tab !== "installed" && st.tab !== "settings") draw(); else drawTabs();
+  if (onPage()) drawTabs(); else draw();
+  refreshGpu();
 }
 
 $("refresh").onclick = refresh;
@@ -361,5 +392,6 @@ document.addEventListener("keydown", (e) => {
   try { setCatalogue(await api("catalogue")); } catch (e) { return toast(e.message, true); }
   draw();
   // Première ouverture, ou classement de plus de 24 h : on relance la recherche.
-  if (!st.updated || st.warning || Date.now() / 1000 - st.updated > 86400) refresh();
+  if (stale(st.updated, st.warning)) refresh();
+  else if (stale(st.gpuUpdated, st.gpuWarning)) refreshGpu();
 })();

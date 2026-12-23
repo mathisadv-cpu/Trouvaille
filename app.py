@@ -41,7 +41,7 @@ def restart_app():
 
 ROUTES = {
     "catalogue": lambda b: core.catalogue(),
-    "refresh": lambda b: core.refresh(),
+    "refresh": lambda b: core.refresh(b.get("part", "main")),
     "search": lambda b: core.search_web(b["text"]),
     "details": lambda b: core.details(b["repo"]),
     "install": lambda b: core.install(b["repo"], b["names"], b["target"]),
